@@ -17,7 +17,12 @@ func (a App) View() string {
 		return "loading…"
 	}
 	body := a.body()
-	screen := lipgloss.JoinVertical(lipgloss.Left, body, a.statusBar())
+	parts := []string{body}
+	if h := a.progressHeight(); h > 0 {
+		parts = append(parts, a.progressView(a.width, h))
+	}
+	parts = append(parts, a.statusBar())
+	screen := lipgloss.JoinVertical(lipgloss.Left, parts...)
 	screen = clipLines(screen, a.height)
 
 	switch {
@@ -55,7 +60,7 @@ func (a App) body() string {
 }
 
 // bodyHeight is the space above the status bar.
-func (a App) bodyHeight() int { return max(a.height-1, 3) }
+func (a App) bodyHeight() int { return max(a.height-1-a.progressHeight(), 3) }
 
 // clipLines keeps at most the first n lines of s.
 func clipLines(s string, n int) string {

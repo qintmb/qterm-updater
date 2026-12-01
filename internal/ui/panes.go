@@ -213,6 +213,6 @@ func (a App) detailsView(w int) string {
 	if r.Home != "" {
 		b.WriteString("\n" + a.st.Muted.Render(ansi.Truncate(r.Home, inner, "…")) + "\n")
 	}
-	b.WriteString("\n" + a.st.Muted.Render("u upgrade · space mark"))
+	b.WriteString("\n" + a.st.Muted.Render("enter mark · u upgrade"))
 	return b.String()
 }

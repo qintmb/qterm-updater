@@ -27,14 +27,15 @@ func (a App) helpGroups() []helpGroup {
 		}}
 	case colDetails:
 		here = helpGroup{"Details", [][2]string{
-			{"j k", "scroll"}, {"h", "back to the list"}, {"u", "upgrade"},
-			{"space", "mark"}, {"U", "upgrade marked"}, {"A", "upgrade all in view"},
+			{"j k", "scroll"}, {"h", "back to the list"}, {"enter", "mark"},
+			{"u", "upgrade selected"}, {"U", "upgrade all"}, {"A", "upgrade all in view"},
 		}}
 	default:
 		here = helpGroup{"List", [][2]string{
 			{"j k", "move"}, {"gg G", "top, bottom"}, {"ctrl+d u", "half a page"},
 			{"l tab", "details, then j/k scroll"}, {"/", "filter by name"},
-			{"space", "mark for several"}, {"U", "upgrade marked"}, {"A", "upgrade all in view"},
+			{"enter", "mark for several"}, {"u", "upgrade selected"},
+			{"U", "upgrade all"}, {"A", "upgrade all in view"},
 		}}
 		if a.entryView() == viewHistory {
 			here = helpGroup{"List", [][2]string{
@@ -46,8 +47,8 @@ func (a App) helpGroups() []helpGroup {
 	return []helpGroup{here, {"Everywhere", [][2]string{
 		{"h l", "sidebar, list, details"}, {"1-8", "jump to a sidebar entry"},
 		{"[ ]", "previous or next entry"}, {":", "run a command"}, {"t", "change the theme"},
-		{"r", "refresh"}, {"/", "filter, or clear one"}, {"?", "these keys"},
-		{"q", "quit"},
+		{"r", "refresh"}, {"/", "filter, or clear one"}, {"U", "upgrade all"},
+		{"?", "these keys"}, {"q", "quit"},
 	}}}
 }
 

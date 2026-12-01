@@ -48,7 +48,10 @@ func main() {
 		return
 	}
 
-	out, err := tea.NewProgram(ui.NewApp(cache.Rows), tea.WithAltScreen()).Run()
+	app := ui.NewApp(cache.Rows)
+	program := tea.NewProgram(&app, tea.WithAltScreen())
+	app.SetProgram(program)
+	out, err := program.Run()
 	_ = out
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "qterm-updater: %v\n", err)

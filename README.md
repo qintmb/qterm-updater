@@ -21,8 +21,11 @@ A Go rewrite with Bubble Tea, inspired by brewery's look and feel.
 - **Command line** — `:` runs a command with completion (`tab`) and
   session history (`↑`/`↓`).
 - **Help overlay** — `?` shows the keys that work where you are.
-- **Marking** — `space` marks packages, `U` upgrades them in order, `A`
-  upgrades everything in the current view.
+- **Upgrade controls** — `u` upgrades the selected package, `U` upgrades every
+  outdated package globally, and `A` upgrades the active view. `enter` marks
+  packages in the list or details pane.
+- **Live progress** — Upgrades open a bottom split panel with live stdout and
+  stderr, current phase, and elapsed time. `esc` closes the finished panel.
 - **Jobs history** — Every update is recorded to disk and shown in History.
 
 ## Install
@@ -59,10 +62,11 @@ qterm-updater
 | `gg` `G` | First, last row |
 | `ctrl+d` `ctrl+u` | Half a page |
 | `/` | Filter the list; `esc` clears |
-| `space` | Mark a package |
+| `enter` | Toggle package mark in list or details; open list from sidebar |
 | `u` | Upgrade the selected package |
-| `U` | Upgrade marked packages |
-| `A` | Upgrade all packages in the current view |
+| `U` | Upgrade all outdated packages globally, sequentially |
+| `A` | Upgrade all packages in the active view, sequentially |
+| `esc` | Close a completed progress panel |
 | `r` | Re-scan every manager |
 | `t` | Change the theme |
 | `:` | Run a command |
@@ -74,7 +78,7 @@ qterm-updater
 | Command | Action |
 |---------|--------|
 | `refresh` / `update` | Re-scan every manager |
-| `upgrade-all` | Upgrade everything in the current view |
+| `upgrade-all` | Upgrade all outdated packages globally, sequentially |
 | `theme [name]` | Open the picker, or switch to a named theme |
 | `icons on|off` | Toggle Nerd Font icons (persisted) |
 | `history` | Jump to History |
@@ -92,7 +96,7 @@ where they go is replaced, not written through.
 
 - **Home** — Health summary: counts and bars per manager, recent jobs.
 - **All** — Every outdated package.
-- **Marked** — Packages you marked with `space`.
+- **Marked** — Packages you marked with `enter`.
 - **brew / npm / pnpm / uv** — One manager's packages.
 - **History** — All updates ever run, newest first.
 

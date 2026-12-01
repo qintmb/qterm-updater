@@ -320,7 +320,7 @@ func (a App) execute(line string) (App, tea.Cmd) {
 		m, c := a.refresh()
 		return m.(App), c
 	case "upgrade-all", "update-all":
-		app, c := a.upgradeAll()
+		app, c := a.upgradeRows(a.rows)
 		return app.(App), c
 	case "history":
 		app, c := a.selectEntry(entryIndex(viewHistory))

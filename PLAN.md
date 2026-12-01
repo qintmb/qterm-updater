@@ -15,10 +15,12 @@ Referensi: https://github.com/dillo/brewery (clone di /tmp/brewery)
 5. **help overlay `?`** — dikelompokkan per konteks (sidebar/list/details + Everywhere).
 6. **layout brewery** — sidebar pane berjudul `qterm-updater`, list pane, details pane,
    semua rounded border, pane fokus berwarna Mauve, title line di dalam border.
-7. **status bar** — badge mode (NORMAL/COMMAND/FILTER/INSERT/RUNNING) + breadcrumb
+7. **progress split bawah** — panel full-width 35–40%, live stdout/stderr, fase,
+   elapsed time; selesai dengan `esc`.
+8. **status bar** — badge mode (NORMAL/COMMAND/FILTER/INSERT/RUNNING) + breadcrumb
    `entry › pkg` + `· N marked`, kanan: flash, spinner job, hint key.
-8. **keymap vim** — h/l kolom, j/k baris, gg/G, ctrl+d/u, `/` filter, `[ ]` prev/next entry,
-   space mark, `u` upgrade, `A` upgrade all.
+9. **keymap vim** — h/l kolom, j/k baris, gg/G, ctrl+d/u, `/` filter, `[ ]` prev/next entry,
+    `enter` mark, `u` upgrade terpilih, `U` upgrade global, `A` upgrade view.
 
 ## Tidak diambil (nama saja)
 

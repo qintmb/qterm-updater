@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -88,6 +89,11 @@ type upgradeMsg struct {
 	err error
 }
 
+// upgradeOutputMsg carries one live line from an upgrade process.
+type upgradeOutputMsg struct {
+	line string
+}
+
 // tickMsg re-renders while a job runs and advances the spinner.
 type tickMsg struct{}
 
@@ -108,6 +114,7 @@ type App struct {
 	filter    string
 	filtering bool
 	marked    map[string]bool
+	queue     []scan.Row
 
 	focus col
 	mode  mode
@@ -118,10 +125,18 @@ type App struct {
 	themes       *themeBox
 	drawerScroll int // details scroll when colDetails is focused
 
-	running bool
-	runRow  scan.Row
-	logs    []string
-	frame   int
+	send        func(tea.Msg)
+	running     bool
+	runRow      scan.Row
+	runStarted  time.Time
+	runEnded    time.Time
+	runPhase    upgradePhase
+	runOutput   []string
+	runErr      string
+	runErrors   []string
+	showUpgrade bool
+	logs        []string
+	frame       int
 
 	flash    string
 	width    int
@@ -142,7 +157,7 @@ func NewApp(rows []scan.Row) App {
 		rows:      rows,
 		hist:      state.LoadHistory(),
 		marked:    make(map[string]bool),
-		focus:     colList,
+		focus:     colSidebar,
 		cmd:       cmdline{sel: -1},
 		filt:      filt{sel: -1},
 	}
@@ -151,6 +166,35 @@ func NewApp(rows []scan.Row) App {
 	}
 	a.applyScope()
 	return a
+}
+
+// SetProgram connects external upgrade events to the running TUI.
+func (a *App) SetProgram(p *tea.Program) {
+	a.send = p.Send
+}
+
+// prepareUpgrade resets progress state for one package upgrade.
+func (a App) prepareUpgrade(r scan.Row) App {
+	a.runRow = r
+	a.runStarted = time.Now()
+	a.runEnded = time.Time{}
+	a.runPhase = phaseStarting
+	a.runErr = ""
+	a.showUpgrade = true
+	return a
+}
+
+// resetProgress clears results before a new upgrade session starts.
+func (a App) resetProgress() App {
+	a.runOutput = nil
+	a.runErr = ""
+	a.runErrors = nil
+	return a
+}
+
+// saveCache persists current rows so restarts show the same state.
+func (a App) saveCache() error {
+	return state.Save(state.Cache{ScannedAt: a.updatedAt, Rows: a.rows})
 }
 
 // iconSet picks the glyphs the app draws, or none when icons are off.
@@ -286,10 +330,37 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			a.flash = a.st.Err.Render("✗ " + strings.Join(names, ", ") + " failed")
 		}
+		if err := a.saveCache(); err != nil {
+			a.flash = a.st.Err.Render("cache write failed: " + err.Error())
+		}
+		return a, nil
+
+	case upgradeOutputMsg:
+		line := sanitizeUpgradeLine(msg.line)
+		if line != "" {
+			a.runOutput = append(a.runOutput, line)
+			if len(a.runOutput) > 200 {
+				a.runOutput = a.runOutput[len(a.runOutput)-200:]
+			}
+			if phase, ok := detectUpgradePhase(line); ok && upgradePhaseRank(phase) > upgradePhaseRank(a.runPhase) {
+				a.runPhase = phase
+			}
+		}
 		return a, nil
 
 	case upgradeMsg:
 		a.running = false
+		a.runEnded = time.Now()
+		a.runPhase = phaseCompleted
+		a.runErr = ""
+		if msg.err != nil {
+			a.runPhase = phaseFailed
+			a.runErr = msg.err.Error()
+			a.runErrors = append(a.runErrors, fmt.Sprintf("Failed %s/%s: %v", msg.row.Manager, msg.row.Pkg, msg.err))
+			if len(a.runErrors) > 20 {
+				a.runErrors = a.runErrors[len(a.runErrors)-20:]
+			}
+		}
 		status, style := "✓", a.st.OK
 		if msg.err != nil {
 			status, style = "✗", a.st.Err
@@ -299,6 +370,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(a.logs) > 20 {
 			a.logs = a.logs[len(a.logs)-20:]
 		}
+		var saveErr error
 		if msg.err == nil {
 			var keep []scan.Row
 			for _, r := range a.rows {
@@ -309,10 +381,19 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.rows = keep
 			delete(a.marked, msg.row.Pkg)
 			a.applyScope()
+			saveErr = a.saveCache()
 		}
 		a.hist = state.LoadHistory()
-		a.flash = a.st.Info.Render(line)
-		return a, nil
+		if saveErr != nil {
+			a.flash = a.st.Err.Render("cache write failed: " + saveErr.Error())
+		} else {
+			a.flash = a.st.Info.Render(line)
+		}
+		if len(a.queue) > 0 {
+			a.queue = a.queue[1:]
+		}
+		next, cmd := a.startNextUpgrade()
+		return next, cmd
 
 	case tea.KeyMsg:
 		return a.handleKey(msg)
@@ -360,12 +441,19 @@ func (a App) normalKey(k string) (tea.Model, tea.Cmd) {
 		return a.refresh()
 	case "A":
 		if !a.running && a.hasDetails() {
-			return a.upgradeAll()
+			return a.upgradeRows(a.shown)
 		}
 		return a, nil
+	case "u":
+		return a.upgradeSelected()
 	case "U":
-		if !a.running && a.marks() > 0 {
-			return a.upgradeMarked()
+		if !a.running {
+			return a.upgradeRows(a.rows)
+		}
+		return a, nil
+	case "esc":
+		if !a.running {
+			a.showUpgrade = false
 		}
 		return a, nil
 	case "/":
@@ -379,7 +467,7 @@ func (a App) normalKey(k string) (tea.Model, tea.Cmd) {
 			a.focus = colList
 		}
 		return a, nil
-	case "l", "right", "enter", "tab":
+	case "l", "right", "tab":
 		switch a.focus {
 		case colSidebar:
 			a.focus = colList
@@ -387,6 +475,14 @@ func (a App) normalKey(k string) (tea.Model, tea.Cmd) {
 			if a.hasDetails() {
 				a.focus = colDetails
 			}
+		}
+		return a, nil
+	case "enter":
+		switch a.focus {
+		case colSidebar:
+			a.focus = colList
+		case colList, colDetails:
+			return a.toggleSelectedMark()
 		}
 		return a, nil
 	case "[":
