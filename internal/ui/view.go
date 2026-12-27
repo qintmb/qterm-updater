@@ -45,14 +45,14 @@ func (a App) View() string {
 // body is the area above the status bar.
 func (a App) body() string {
 	h := a.bodyHeight()
-	sideW := min(max(a.width/6, 20), 28)
+	sideW := a.sidebarWidth()
 	listW := max((a.width-sideW)*45/100, 28)
 	detailW := a.width - sideW - listW
 	if !a.hasDetails() || detailW < 24 {
 		listW = a.width - sideW
 		detailW = 0
 	}
-	parts := []string{pane(a.st, "qterm-updater", a.sidebarView(), sideW, h, a.focus == colSidebar)}
+	parts := []string{pane(a.st, "qterm-updater", a.sidebarView(sideW), sideW, h, a.focus == colSidebar)}
 	switch a.entryView() {
 	case viewHome:
 		parts = append(parts, pane(a.st, "Home", a.homeView(sideW+listW+detailW), a.width-sideW, h, a.focus == colList))

@@ -665,3 +665,21 @@ func TestStartupUpdatePopupDownloadAndReload(t *testing.T) {
 		t.Fatalf("update completion invalid: installed=%v restart=%v quitting=%v cmd=%v", installed, got.RestartRequested(), got.quitting, cmd)
 	}
 }
+
+func TestSidebarCountsFitInNarrowTerminal(t *testing.T) {
+	var rows []scan.Row
+	for i := range 116 {
+		rows = append(rows, scan.Row{Manager: "brew", Pkg: fmt.Sprintf("pkg-%03d", i), Cur: "1.0", New: "2.0"})
+	}
+	for i := range 13 {
+		rows = append(rows, scan.Row{Manager: "npm", Pkg: fmt.Sprintf("npm-%02d", i), Cur: "1.0", New: "2.0"})
+	}
+	a := NewApp(rows)
+	a.width, a.height = 88, 36
+	out := a.View()
+	for _, want := range []string{"129", "116", "13"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("sidebar missing full count %q at width 88:\n%s", want, out)
+		}
+	}
+}
