@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/qintmb/qterm-updater/internal/scan"
+	"github.com/qintmb/qterm-updater/internal/selfupdate"
 	"github.com/qintmb/qterm-updater/internal/state"
 )
 
@@ -489,5 +492,176 @@ func TestCommandUnknownFlash(t *testing.T) {
 	app, _ := a.execute("bogus")
 	if app.flash == "" {
 		t.Fatal("expected flash on unknown command")
+	}
+}
+
+func TestDeleteRequiresConfirmation(t *testing.T) {
+	a := NewApp(testRows())
+	a.focus = colList
+	m, cmd := a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	got := m.(App)
+	if cmd != nil || got.deleteRow == nil || got.deleteRow.Pkg != "git" {
+		t.Fatalf("x did not open delete confirmation: row=%v cmd=%v", got.deleteRow, cmd)
+	}
+	m, cmd = got.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	got = m.(App)
+	if cmd != nil || got.deleteRow != nil {
+		t.Fatalf("esc did not cancel delete confirmation: row=%v cmd=%v", got.deleteRow, cmd)
+	}
+}
+
+func TestDeleteCommandByManager(t *testing.T) {
+	cases := map[string][]string{
+		"brew": {"brew", "uninstall", "git"},
+		"npm":  {"npm", "uninstall", "-g", "typescript"},
+		"pnpm": {"pnpm", "remove", "-g", "typescript"},
+		"uv":   {"uv", "tool", "uninstall", "ruff"},
+	}
+	for manager, want := range cases {
+		got := deleteCmd(scan.Row{Manager: manager, Pkg: want[len(want)-1]})
+		if strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Errorf("%s delete command = %v, want %v", manager, got, want)
+		}
+	}
+}
+
+func TestSuccessfulDeletePersistsCache(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	rows := testRows()
+	a := NewApp(rows)
+	a.updatedAt = time.Now()
+	if err := state.Save(state.Cache{ScannedAt: a.updatedAt, Rows: rows}); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := a.Update(deleteMsg{row: rows[1]})
+	got := m.(App)
+	if len(got.rows) != 2 {
+		t.Fatalf("rows after delete = %d, want 2", len(got.rows))
+	}
+	c := state.LoadCache()
+	if c == nil || len(c.Rows) != 2 {
+		t.Fatalf("cache after delete = %+v, want 2 rows", c)
+	}
+	for _, row := range c.Rows {
+		if row.Pkg == "typescript" {
+			t.Fatalf("cache still contains deleted package %q", row.Pkg)
+		}
+	}
+}
+func TestQuitRequiresConfirmation(t *testing.T) {
+	a := NewApp(testRows())
+	m, cmd := a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	got := m.(App)
+	if cmd != nil || !got.confirmQuit || got.quitting {
+		t.Fatalf("q did not open quit confirmation: confirm=%v quitting=%v cmd=%v", got.confirmQuit, got.quitting, cmd)
+	}
+
+	m, cmd = got.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	got = m.(App)
+	if cmd != nil || got.confirmQuit || got.quitting {
+		t.Fatalf("n did not cancel quit confirmation: confirm=%v quitting=%v cmd=%v", got.confirmQuit, got.quitting, cmd)
+	}
+
+	m, _ = got.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	got = m.(App)
+	m, cmd = got.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	got = m.(App)
+	if !got.quitting || cmd == nil {
+		t.Fatalf("enter did not confirm quit: quitting=%v cmd=%v", got.quitting, cmd)
+	}
+}
+
+func TestCenteredOverlaysPreserveBackgroundAndLayerOnTop(t *testing.T) {
+	a := NewApp(testRows())
+	a.width, a.height = 120, 32
+
+	a.help = true
+	helpOut := a.View()
+	lines := strings.Split(helpOut, "\n")
+	if !strings.Contains(helpOut, "Everywhere") {
+		t.Fatalf("help overlay missing content:\n%s", helpOut)
+	}
+	// Top and bottom panes should remain visible above/below the centered modal,
+	// and left sidebar border should remain visible on modal rows.
+	mid := lines[len(lines)/2]
+	if !strings.HasPrefix(mid, "│") {
+		t.Fatalf("centered help overlay erased left pane border on middle row: %q", mid)
+	}
+	a.help = false
+
+	a.openThemes()
+	themeOut := a.View()
+	tLines := strings.Split(themeOut, "\n")
+	if !strings.Contains(themeOut, "Theme") {
+		t.Fatalf("theme overlay missing content:\n%s", themeOut)
+	}
+	tMid := tLines[len(tLines)/2]
+	if !strings.HasPrefix(tMid, "│") {
+		t.Fatalf("centered theme overlay erased left pane border on middle row: %q", tMid)
+	}
+}
+
+func TestProgressLogRetainsAllLinesWithoutMoreTruncation(t *testing.T) {
+	a := NewApp(testRows()).prepareUpgrade(testRows()[0])
+	a.width, a.height = 100, 24
+	for i := 1; i <= 250; i++ {
+		m, _ := a.Update(upgradeOutputMsg{line: fmt.Sprintf("log line %03d", i)})
+		a = m.(App)
+	}
+	if len(a.runOutput) != 250 {
+		t.Fatalf("runOutput len = %d, want 250", len(a.runOutput))
+	}
+	out := a.progressView(100, 8)
+	if strings.Contains(out, "more") {
+		t.Fatalf("progressView unexpectedly truncated with 'more':\n%s", out)
+	}
+	if !strings.Contains(out, "log line 250") {
+		t.Fatalf("progressView missing latest log line:\n%s", out)
+	}
+}
+
+func TestHelpViewShowsVersion(t *testing.T) {
+	a := NewAppWithVersion(testRows(), "v0.1.0")
+	out := a.helpView(100, 32)
+	if !strings.Contains(out, "v0.1.0") {
+		t.Fatalf("helpView missing version v0.1.0:\n%s", out)
+	}
+}
+
+func TestStartupUpdatePopupDownloadAndReload(t *testing.T) {
+	a := NewAppWithVersion(testRows(), "v0.1.0")
+	a.width, a.height = 120, 32
+	a.checkLatestFn = func(context.Context, string) (*selfupdate.Release, error) {
+		return &selfupdate.Release{Version: "v0.2.0", TagName: "v0.2.0"}, nil
+	}
+	installed := false
+	a.installRelFn = func(context.Context, *selfupdate.Release) error {
+		installed = true
+		return nil
+	}
+
+	cmd := a.Init()
+	if cmd == nil {
+		t.Fatal("Init() returned nil cmd for versioned build")
+	}
+	m, _ := a.Update(cmd())
+	got := m.(App)
+	if got.updateRelease == nil || got.updateRelease.Version != "v0.2.0" {
+		t.Fatalf("updateRelease = %+v, want v0.2.0", got.updateRelease)
+	}
+	if view := got.View(); !strings.Contains(view, "qterm-updater update available") || !strings.Contains(view, "v0.2.0") {
+		t.Fatalf("View() missing update popup:\n%s", view)
+	}
+
+	m, cmd = got.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	got = m.(App)
+	if !got.updateBusy || cmd == nil {
+		t.Fatalf("enter did not start update install: busy=%v cmd=%v", got.updateBusy, cmd)
+	}
+
+	m, cmd = got.Update(cmd())
+	got = m.(App)
+	if !installed || !got.RestartRequested() || !got.quitting || cmd == nil {
+		t.Fatalf("update completion invalid: installed=%v restart=%v quitting=%v cmd=%v", installed, got.RestartRequested(), got.quitting, cmd)
 	}
 }

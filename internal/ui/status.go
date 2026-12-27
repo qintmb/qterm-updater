@@ -49,11 +49,11 @@ func (a App) actionHints() string {
 	case a.entryView() == viewHistory:
 		return "j/k move · 1-8 jump · r refresh"
 	case a.focus == colDetails:
-		return "enter mark · u selected · U all · A view · ? help · q quit"
+		return "enter mark · u selected · x remove · U all · A view · ? help · q quit"
 	case a.focus == colSidebar:
 		return "j/k choose · enter list · U all · / filter · ? help · q quit"
 	}
-	return "enter mark · u selected · U all · A view · / filter · ? help · q quit"
+	return "enter mark · u selected · x remove · U all · A view · / filter · ? help · q quit"
 }
 
 // statusBar is one line across the screen: left, hints, right.

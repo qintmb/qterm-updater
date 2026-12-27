@@ -10,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/qintmb/qterm-updater/internal/scan"
+	"github.com/qintmb/qterm-updater/internal/selfupdate"
 	"github.com/qintmb/qterm-updater/internal/state"
 	"github.com/qintmb/qterm-updater/internal/ui"
 )
@@ -19,9 +20,10 @@ var version = "dev"
 
 func main() {
 	var (
-		list    = flag.Bool("list", false, "print the cached scan as text and exit")
-		refresh = flag.Bool("refresh", false, "force a fresh scan before starting")
-		showVer = flag.Bool("version", false, "print the version and exit")
+		list       = flag.Bool("list", false, "print the cached scan as text and exit")
+		refresh    = flag.Bool("refresh", false, "force a fresh scan before starting")
+		showVer    = flag.Bool("version", false, "print the version and exit")
+		selfUpdate = flag.Bool("self-update", false, "download and install the latest GitHub release")
 	)
 	flag.Parse()
 
@@ -29,9 +31,27 @@ func main() {
 		fmt.Println("qterm-updater", version)
 		return
 	}
+	if *selfUpdate {
+		rel, err := selfupdate.FetchLatest(context.Background())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "qterm-updater: %v\n", err)
+			os.Exit(1)
+		}
+		if version != "dev" && !selfupdate.IsNewer(version, rel.Version) {
+			fmt.Printf("qterm-updater %s is already up to date.\n", version)
+			return
+		}
+		fmt.Printf("Updating qterm-updater (%s -> %s)...\n", version, rel.Version)
+		if err := selfupdate.Install(context.Background(), rel); err != nil {
+			fmt.Fprintf(os.Stderr, "qterm-updater: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("Updated to %s.\n", rel.Version)
+		return
+	}
 
 	cache := state.LoadCache()
-	if *refresh || cache == nil || time.Since(cache.ScannedAt) > 24*time.Hour {
+	if !*list || *refresh || cache == nil || time.Since(cache.ScannedAt) > 24*time.Hour {
 		fmt.Fprintln(os.Stderr, "Scanning package managers...")
 		res, errs := scan.Run(context.Background(), scan.All())
 		for mgr, err := range errs {
@@ -48,14 +68,19 @@ func main() {
 		return
 	}
 
-	app := ui.NewApp(cache.Rows)
+	app := ui.NewAppWithVersion(cache.Rows, version)
 	program := tea.NewProgram(&app, tea.WithAltScreen())
 	app.SetProgram(program)
 	out, err := program.Run()
-	_ = out
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "qterm-updater: %v\n", err)
 		os.Exit(1)
+	}
+	if model, ok := out.(ui.App); ok && model.RestartRequested() {
+		if err := selfupdate.Restart(); err != nil {
+			fmt.Fprintf(os.Stderr, "qterm-updater: restart failed: %v\n", err)
+			os.Exit(1)
+		}
 	}
 }
 

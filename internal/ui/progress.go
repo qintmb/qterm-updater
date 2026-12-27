@@ -94,16 +94,18 @@ func (a App) progressView(w, h int) string {
 	} else if a.runErr != "" {
 		lines = append(lines, a.st.Err.Render(a.runErr))
 	}
-	available, _ := paneInner(w, h)
-	remaining := max(available-len(lines), 0)
-	if len(a.runOutput) > remaining {
-		a.runOutput = a.runOutput[len(a.runOutput)-remaining:]
-	}
 	for _, line := range a.runOutput {
 		lines = append(lines, a.st.Muted.Render("> ")+a.st.Text.Render(line))
 	}
+	_, ih := paneInner(w, h)
+	if len(lines) > ih {
+		maxScroll := len(lines) - ih
+		scroll := min(max(a.progressScroll, 0), maxScroll)
+		end := len(lines) - scroll
+		lines = lines[max(end-ih, 0):end]
+	}
 
-	title := fmt.Sprintf("Upgrade %s/%s", a.runRow.Manager, a.runRow.Pkg)
+	title := fmt.Sprintf("%s %s/%s", a.runTitle, a.runRow.Manager, a.runRow.Pkg)
 	return pane(a.st, title, strings.Join(lines, "\n"), w, h, false)
 }
 

@@ -30,7 +30,27 @@ A Go rewrite with Bubble Tea, inspired by brewery's look and feel.
 
 ## Install
 
-From source:
+### macOS / Linux binary
+
+Install the latest GitHub release (verified with `checksums.txt`) to `~/.local/bin`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/qintmb/qterm-updater/main/install.sh | sh
+```
+
+Override the prefix:
+
+```sh
+PREFIX=/usr/local curl -fsSL https://raw.githubusercontent.com/qintmb/qterm-updater/main/install.sh | sh
+```
+
+If `~/.local/bin` is not in your `PATH`:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+### From source
 
 ```sh
 git clone https://github.com/qintmb/qterm-updater.git
@@ -40,8 +60,17 @@ make install
 
 `make install` builds with the version stamped from `git describe` and copies
 the binary to `~/.local/bin`. Override the target with `PREFIX=/usr/local`.
-Re-run it after every `git pull` — an old binary in `PATH` looks exactly like
-an old build.
+
+### Update
+
+On startup, `qterm-updater` checks GitHub Releases for a newer version and
+shows an update popup to download, install, and reload automatically.
+
+You can also update from the terminal anytime:
+
+```sh
+qterm-updater --self-update
+```
 
 ## Usage
 
@@ -71,7 +100,8 @@ qterm-updater
 | `t` | Change the theme |
 | `:` | Run a command |
 | `?` | Help |
-| `q` / `ctrl+c` | Quit |
+| `K` / `J` | Scroll older / newer upgrade logs |
+| `q` / `ctrl+c` | Quit (`q` opens confirmation) |
 
 ### Command line
 
@@ -114,3 +144,7 @@ internal/
 ## License
 
 MIT
+
+## Releases
+
+Pushing a `v*` tag triggers `.github/workflows/release.yml`, publishing `darwin/amd64`, `darwin/arm64`, `linux/amd64`, and `linux/arm64` archives plus `checksums.txt`.

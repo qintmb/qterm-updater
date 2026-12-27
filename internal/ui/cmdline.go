@@ -314,8 +314,8 @@ func (a App) execute(line string) (App, tea.Cmd) {
 	}
 	switch args[0] {
 	case "q", "quit":
-		a.quitting = true
-		return a, tea.Quit
+		a.confirmQuit = true
+		return a, nil
 	case "update", "upgrade", "refresh":
 		m, c := a.refresh()
 		return m.(App), c

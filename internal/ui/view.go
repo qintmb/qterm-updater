@@ -26,10 +26,16 @@ func (a App) View() string {
 	screen = clipLines(screen, a.height)
 
 	switch {
+	case a.updateRelease != nil:
+		screen = a.over(screen, a.updateView())
 	case a.themes != nil:
 		screen = a.over(screen, a.themes.view(a.st, a.width))
+	case a.deleteRow != nil:
+		screen = a.over(screen, a.deleteView())
 	case a.help:
 		screen = a.over(screen, a.helpView(a.width, a.height))
+	case a.confirmQuit:
+		screen = a.over(screen, a.quitView())
 	case a.mode == modeCommand && len(a.cmd.items) > 0:
 		screen = a.over(screen, a.cmd.popup(a.st, a.width))
 	}
@@ -68,10 +74,21 @@ func clipLines(s string, n int) string {
 	return strings.Join(lines[:min(len(lines), max(n, 0))], "\n")
 }
 
-// over draws pop at the bottom of screen, centred.
+func (a App) quitView() string {
+	return box(a.st.P.Mauve).Render(strings.Join([]string{
+		a.st.Title.Bold(true).Render("Quit qterm-updater?"),
+		"",
+		a.st.Muted.Render("y/enter confirm · n/esc cancel"),
+	}, "\n"))
+}
+
+// over draws pop centered over the existing screen.
 func (a App) over(screen, pop string) string {
 	h := lipgloss.Height(screen)
-	y := max(h-1-lipgloss.Height(pop), 0)
+	ph := lipgloss.Height(pop)
+	pw := lipgloss.Width(pop)
+	y := max((h-ph)/2, 0)
+	x := max((a.width-pw)/2, 0)
 	lines := strings.Split(screen, "\n")
 	box := strings.Split(pop, "\n")
 	for i, l := range box {
@@ -79,7 +96,13 @@ func (a App) over(screen, pop string) string {
 		if row >= len(lines) {
 			break
 		}
-		lines[row] = strings.Repeat(" ", max((a.width-ansi.StringWidth(l))/2, 0)) + l
+		lw := ansi.StringWidth(l)
+		l += strings.Repeat(" ", max(pw-lw, 0))
+		bg := ansi.Truncate(lines[row], a.width, "")
+		if ansi.StringWidth(bg) < a.width {
+			bg += strings.Repeat(" ", a.width-ansi.StringWidth(bg))
+		}
+		lines[row] = ansi.Cut(bg, 0, x) + l + ansi.Cut(bg, x+pw, a.width)
 	}
 	return strings.Join(lines, "\n")
 }

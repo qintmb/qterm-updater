@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/qintmb/qterm-updater/internal/scan"
+	"github.com/qintmb/qterm-updater/internal/selfupdate"
 	"github.com/qintmb/qterm-updater/internal/state"
 	"github.com/qintmb/qterm-updater/internal/theme"
 )
@@ -89,6 +90,11 @@ type upgradeMsg struct {
 	err error
 }
 
+type deleteMsg struct {
+	row scan.Row
+	err error
+}
+
 // upgradeOutputMsg carries one live line from an upgrade process.
 type upgradeOutputMsg struct {
 	line string
@@ -96,6 +102,15 @@ type upgradeOutputMsg struct {
 
 // tickMsg re-renders while a job runs and advances the spinner.
 type tickMsg struct{}
+
+type updateCheckMsg struct {
+	release *selfupdate.Release
+	err     error
+}
+
+type selfUpdateMsg struct {
+	err error
+}
 
 // App is the root Bubble Tea model.
 type App struct {
@@ -125,18 +140,29 @@ type App struct {
 	themes       *themeBox
 	drawerScroll int // details scroll when colDetails is focused
 
-	send        func(tea.Msg)
-	running     bool
-	runRow      scan.Row
-	runStarted  time.Time
-	runEnded    time.Time
-	runPhase    upgradePhase
-	runOutput   []string
-	runErr      string
-	runErrors   []string
-	showUpgrade bool
-	logs        []string
-	frame       int
+	send           func(tea.Msg)
+	running        bool
+	runRow         scan.Row
+	runTitle       string
+	runStarted     time.Time
+	runEnded       time.Time
+	runPhase       upgradePhase
+	runOutput      []string
+	runErr         string
+	runErrors      []string
+	showUpgrade    bool
+	progressScroll int
+	deleteRow      *scan.Row
+	confirmQuit    bool
+	version        string
+	updateRelease  *selfupdate.Release
+	updateBusy     bool
+	updateErr      string
+	restart        bool
+	checkLatestFn  func(context.Context, string) (*selfupdate.Release, error)
+	installRelFn   func(context.Context, *selfupdate.Release) error
+	logs           []string
+	frame          int
 
 	flash    string
 	width    int
@@ -146,20 +172,28 @@ type App struct {
 
 // NewApp creates the initial model, reading saved settings.
 func NewApp(rows []scan.Row) App {
+	return NewAppWithVersion(rows, "dev")
+}
+
+// NewAppWithVersion creates the initial model with an explicit build version.
+func NewAppWithVersion(rows []scan.Row, version string) App {
 	dir := state.Dir()
 	name := theme.LoadTheme(dir)
 	st := theme.New(theme.Lookup(name).Palette)
 	st.Icons = iconSet(theme.LoadIcons(dir))
 	a := App{
-		st:        st,
-		themeName: name,
-		iconsOn:   theme.LoadIcons(dir),
-		rows:      rows,
-		hist:      state.LoadHistory(),
-		marked:    make(map[string]bool),
-		focus:     colSidebar,
-		cmd:       cmdline{sel: -1},
-		filt:      filt{sel: -1},
+		st:            st,
+		themeName:     name,
+		iconsOn:       theme.LoadIcons(dir),
+		rows:          rows,
+		hist:          state.LoadHistory(),
+		marked:        make(map[string]bool),
+		focus:         colSidebar,
+		cmd:           cmdline{sel: -1},
+		filt:          filt{sel: -1},
+		version:       version,
+		checkLatestFn: selfupdate.CheckLatest,
+		installRelFn:  selfupdate.Install,
 	}
 	if c := state.LoadCache(); c != nil {
 		a.updatedAt = c.ScannedAt
@@ -167,6 +201,9 @@ func NewApp(rows []scan.Row) App {
 	a.applyScope()
 	return a
 }
+
+// RestartRequested reports whether the binary was updated and should reload.
+func (a App) RestartRequested() bool { return a.restart }
 
 // SetProgram connects external upgrade events to the running TUI.
 func (a *App) SetProgram(p *tea.Program) {
@@ -179,6 +216,7 @@ func (a App) prepareUpgrade(r scan.Row) App {
 	a.runStarted = time.Now()
 	a.runEnded = time.Time{}
 	a.runPhase = phaseStarting
+	a.runTitle = "Upgrade"
 	a.runErr = ""
 	a.showUpgrade = true
 	return a
@@ -187,6 +225,7 @@ func (a App) prepareUpgrade(r scan.Row) App {
 // resetProgress clears results before a new upgrade session starts.
 func (a App) resetProgress() App {
 	a.runOutput = nil
+	a.progressScroll = 0
 	a.runErr = ""
 	a.runErrors = nil
 	return a
@@ -205,8 +244,20 @@ func iconSet(on bool) theme.Icons {
 	return theme.Icons{}
 }
 
-// Init returns no command: the app starts on cached data.
-func (a App) Init() tea.Cmd { return nil }
+// Init starts a background release check when running a versioned build.
+func (a App) Init() tea.Cmd {
+	if a.version == "" || a.version == "dev" || a.checkLatestFn == nil {
+		return nil
+	}
+	fn := a.checkLatestFn
+	ver := a.version
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		rel, err := fn(ctx, ver)
+		return updateCheckMsg{release: rel, err: err}
+	}
+}
 
 // entryView returns the current sidebar entry's view.
 func (a App) entryView() int { return entries[a.sel].view }
@@ -313,10 +364,25 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tickMsg:
 		a.frame++
-		if a.running {
+		if a.running || a.updateBusy {
 			return a, tea.Tick(100*time.Millisecond, func(time.Time) tea.Msg { return tickMsg{} })
 		}
 		return a, nil
+	case updateCheckMsg:
+		if msg.err == nil && msg.release != nil {
+			a.updateRelease = msg.release
+			a.updateErr = ""
+		}
+		return a, nil
+	case selfUpdateMsg:
+		a.updateBusy = false
+		if msg.err != nil {
+			a.updateErr = msg.err.Error()
+			return a, nil
+		}
+		a.restart = true
+		a.quitting = true
+		return a, tea.Quit
 
 	case scanMsg:
 		a.rows = msg.rows
@@ -339,9 +405,6 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		line := sanitizeUpgradeLine(msg.line)
 		if line != "" {
 			a.runOutput = append(a.runOutput, line)
-			if len(a.runOutput) > 200 {
-				a.runOutput = a.runOutput[len(a.runOutput)-200:]
-			}
 			if phase, ok := detectUpgradePhase(line); ok && upgradePhaseRank(phase) > upgradePhaseRank(a.runPhase) {
 				a.runPhase = phase
 			}
@@ -394,6 +457,32 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		next, cmd := a.startNextUpgrade()
 		return next, cmd
+	case deleteMsg:
+		a.running = false
+		a.runEnded = time.Now()
+		a.runPhase = phaseCompleted
+		if msg.err != nil {
+			a.runPhase = phaseFailed
+			a.runErr = msg.err.Error()
+			a.flash = a.st.Err.Render("✗ remove failed: " + msg.row.Pkg)
+			return a, nil
+		}
+		var keep []scan.Row
+		for _, r := range a.rows {
+			if r.Pkg != msg.row.Pkg || r.Manager != msg.row.Manager {
+				keep = append(keep, r)
+			}
+		}
+		a.rows = keep
+		delete(a.marked, msg.row.Pkg)
+		a.applyScope()
+		a.hist = state.LoadHistory()
+		if err := a.saveCache(); err != nil {
+			a.flash = a.st.Err.Render("cache write failed: " + err.Error())
+		} else {
+			a.flash = a.st.OK.Render("removed " + msg.row.Pkg)
+		}
+		return a, nil
 
 	case tea.KeyMsg:
 		return a.handleKey(msg)
@@ -413,9 +502,25 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if a.themes != nil {
 		return a.themesKey(k)
 	}
+	if a.deleteRow != nil {
+		return a.deleteKey(k)
+	}
+	if a.updateRelease != nil {
+		return a.selfUpdateKey(k)
+	}
 	if a.help {
 		if k == "esc" || k == "q" || k == "?" {
 			a.help = false
+		}
+		return a, nil
+	}
+	if a.confirmQuit {
+		switch k {
+		case "y", "enter":
+			a.quitting = true
+			return a, tea.Quit
+		case "n", "esc", "q":
+			a.confirmQuit = false
 		}
 		return a, nil
 	}
@@ -424,10 +529,23 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // normalKey handles keys in normal mode.
 func (a App) normalKey(k string) (tea.Model, tea.Cmd) {
+	if a.showUpgrade {
+		switch k {
+		case "K":
+			a.progressScroll += max(a.progressHeight()-4, 1)
+			return a, nil
+		case "J":
+			a.progressScroll = max(a.progressScroll-max(a.progressHeight()-4, 1), 0)
+			return a, nil
+		}
+	}
 	switch k {
-	case "ctrl+c", "q":
+	case "ctrl+c":
 		a.quitting = true
 		return a, tea.Quit
+	case "q":
+		a.confirmQuit = true
+		return a, nil
 	case ":":
 		a.openCmdline()
 		return a, nil
@@ -436,6 +554,14 @@ func (a App) normalKey(k string) (tea.Model, tea.Cmd) {
 		return a, nil
 	case "t":
 		a.openThemes()
+		return a, nil
+	case "x", "delete":
+		if !a.running {
+			if r := a.selected(); r != nil {
+				copy := *r
+				a.deleteRow = &copy
+			}
+		}
 		return a, nil
 	case "r":
 		return a.refresh()

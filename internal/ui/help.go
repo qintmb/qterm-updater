@@ -28,14 +28,14 @@ func (a App) helpGroups() []helpGroup {
 	case colDetails:
 		here = helpGroup{"Details", [][2]string{
 			{"j k", "scroll"}, {"h", "back to the list"}, {"enter", "mark"},
-			{"u", "upgrade selected"}, {"U", "upgrade all"}, {"A", "upgrade all in view"},
+			{"u", "upgrade selected"}, {"x", "remove package"}, {"U", "upgrade all"}, {"A", "upgrade all in view"},
 		}}
 	default:
 		here = helpGroup{"List", [][2]string{
 			{"j k", "move"}, {"gg G", "top, bottom"}, {"ctrl+d u", "half a page"},
 			{"l tab", "details, then j/k scroll"}, {"/", "filter by name"},
 			{"enter", "mark for several"}, {"u", "upgrade selected"},
-			{"U", "upgrade all"}, {"A", "upgrade all in view"},
+			{"U", "upgrade all"}, {"A", "upgrade all in view"}, {"x", "remove package"},
 		}}
 		if a.entryView() == viewHistory {
 			here = helpGroup{"List", [][2]string{
@@ -48,7 +48,7 @@ func (a App) helpGroups() []helpGroup {
 		{"h l", "sidebar, list, details"}, {"1-8", "jump to a sidebar entry"},
 		{"[ ]", "previous or next entry"}, {":", "run a command"}, {"t", "change the theme"},
 		{"r", "refresh"}, {"/", "filter, or clear one"}, {"U", "upgrade all"},
-		{"?", "these keys"}, {"q", "quit"},
+		{"K J", "older, newer upgrade logs"}, {"?", "these keys"}, {"q", "quit"},
 	}}}
 }
 
@@ -70,7 +70,10 @@ func (a App) helpView(maxW, maxH int) string {
 			lines = append(lines, ansi.Truncate(key+k[1], inner, "…"))
 		}
 	}
-	lines = append(lines, "", st.Muted.Render("any key closes this"))
+	lines = append(lines, "", st.Muted.Render("qterm-updater "+a.version+" · any key closes this"))
+	if maxH > 2 && len(lines) > maxH-2 {
+		lines = lines[:maxH-2]
+	}
 	body := strings.Join(lines, "\n")
 	return box(st.P.Mauve).Render(body)
 }
